@@ -178,7 +178,7 @@ def generate_with_fallback(prompt, temperature=0.3):
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 
 # Covers Johor Bahru -> Klang Valley/Putrajaya/Shah Alam -> Penang
-MY_BBOX = "1.40,100.20,5.60,103.90"
+MY_BBOX = "1.35,100.10,5.70,104.00"
 
 
 def fetch_osm_companies(limit=60):
