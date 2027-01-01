@@ -181,33 +181,65 @@ OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 MY_BBOX = "1.35,100.10,5.70,104.00"
 
 
-def fetch_osm_companies(limit=150):
-    query = f"""
-    [out:json][timeout:25];
-    (
-      node["office"] ({MY_BBOX});
-      way["office"] ({MY_BBOX});
-      node["company"] ({MY_BBOX});
-      way["company"] ({MY_BBOX});
-      node["industrial"] ({MY_BBOX});
-      way["industrial"] ({MY_BBOX});
-    );
-    out center {limit};
-    """
-    data = urllib.parse.urlencode({"data": query}).encode("utf-8")
-    req = urllib.request.Request(
-        OVERPASS_URL,
-        data=data,
-        headers={"User-Agent": "ArrmanBD/1.0"},
-        method="POST",
-    )
+# Replace fetch_osm_companies and discover_malaysian_leads with:
+
+def fetch_github_my_companies():
+    """Fetch open-source Malaysian company contacts (AeroerMak/Extract.Data)."""
+    url = "https://raw.githubusercontent.com/AeroerMak/Extract.Data/main/companies.csv"
+    req = urllib.request.Request(url, headers={"User-Agent": "ArrmanBD/1.0"})
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-            return raw.get("elements", [])
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            lines = resp.read().decode("utf-8", errors="ignore").splitlines()
+        rows = list(csv.DictReader(lines))
+        return rows
     except Exception as e:
-        print("[osm] failed:", e)
+        print("[source] GitHub dataset failed:", e)
         return []
+
+
+TARGET_INDUSTRIES = [
+    "logistics", "freight", "manufacturing", "engineering",
+    "construction", "accounting", "legal", "consulting",
+    "it", "software", "trading", "distribution", "cold chain"
+]
+
+
+def discover_malaysian_leads(logged_companies):
+    """High-intent lead discovery using GitHub dataset + keyword filtering."""
+    raw = fetch_github_my_companies()
+    candidates = []
+
+    for row in raw:
+        name = (row.get("company_name") or row.get("Company Name") or "").strip()
+        if not name or name.lower() in logged_companies:
+            continue
+
+        # Filter by target SME verticals
+        industry_text = (row.get("industry") or row.get("vertical") or "").lower()
+        if not any(k in industry_text for k in TARGET_INDUSTRIES):
+            continue
+
+        email = (row.get("email") or row.get("Email") or "").strip()
+        phone = (row.get("phone") or row.get("Phone Number") or "").strip()
+        website = (row.get("website") or "").strip()
+
+        if not email and not phone:
+            continue  # Skip no-contact rows
+
+        candidates.append({
+            "company_name": name,
+            "vertical": industry_text.title() or "SME",
+            "city": (row.get("city") or "Malaysia").strip(),
+            "website": website,
+            "phone": phone,
+            "email": email,
+            "trigger_reason": "SME in target vertical; LHDN e-Invoicing / ERP readiness window.",
+        })
+        if len(candidates) >= LEADS_PER_RUN:
+            break
+
+    print(f"[discover] found {len(candidates)} qualified SME leads")
+    return candidates[:LEADS_PER_RUN]
 
 
 def extract_email_and_phone_from_site(website):
@@ -354,7 +386,27 @@ One authoritative LinkedIn post (120-180 words, max 3 hashtags) on ERP, LHDN e-I
     out = generate_with_fallback(prompt, temperature=0.35)
     return out or build_empty_briefing("AI returned empty response.")
 
-
+def generate_email_drafts(leads):
+    """Create .eml draft files for human review (not sent automatically)."""
+    os.makedirs("leads/email_drafts", exist_ok=True)
+    drafts = []
+    for i, lead in enumerate(leads):
+        email = lead.get("email", "")
+        if not email:
+            continue
+        prompt = f"""
+Write a concise, peer-to-peer cold email to the Managing Director of {lead['company_name']} ({lead['vertical']} in {lead['city']}).
+Context: Sulaiman Shaik, Fractional CDO & AI-Powered ERP consultant (25+ years at Axiata, Huawei, U Mobile).
+Trigger: LHDN e-Invoicing compliance & operational efficiency.
+Tone: Calm, experienced Malaysian executive. No buzzwords, no exclamation marks.
+Include: Subject line + 3 short paragraphs + signature.
+"""
+        body = generate_with_fallback(prompt, temperature=0.3) or ""
+        draft_path = f"leads/email_drafts/draft_{i+1}_{lead['company_name'].replace(' ', '_')}.eml"
+        with open(draft_path, "w", encoding="utf-8") as f:
+            f.write(f"To: {email}\nSubject: [DRAFT - REVIEW] {lead['company_name']}\n\n{body}")
+        drafts.append(draft_path)
+    return drafts
 def extract_between(text, start_marker, end_marker):
     m = re.search(re.escape(start_marker) + r"\s*(.*?)\s*" + re.escape(end_marker), text, re.DOTALL)
     return m.group(1).strip() if m else ""
@@ -520,10 +572,15 @@ def main():
     leads = discover_malaysian_leads(logged)
     print(f"[main] discovered={len(leads)}")
 
-    if leads:
+        if leads:
         append_leads_to_csv(leads)
         time.sleep(SLEEP_BETWEEN_CALLS)
         briefing = generate_briefing_and_post(leads)
+        time.sleep(SLEEP_BETWEEN_CALLS)
+        draft_paths = generate_email_drafts(leads)
+        if draft_paths:
+            draft_list = "\n".join(f"- `{p}`" for p in draft_paths)
+            briefing += f"\n\n### SECTION D: EMAIL DRAFTS READY FOR YOUR REVIEW\n{draft_list}\n"
     else:
         briefing = build_empty_briefing()
 
