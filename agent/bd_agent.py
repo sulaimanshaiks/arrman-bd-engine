@@ -181,12 +181,14 @@ OVERPASS_URL = "https://overpass-api.de/api/interpreter"
 MY_BBOX = "1.35,100.10,5.70,104.00"
 
 
-def fetch_osm_companies(limit=60):
+def fetch_osm_companies(limit=150):
     query = f"""
     [out:json][timeout:25];
     (
-      node["office"~"company|logistics|engineering|financial|consulting|it|accountant"] ({MY_BBOX});
-      way["office"~"company|logistics|engineering|financial|consulting|it|accountant"] ({MY_BBOX});
+      node["office"] ({MY_BBOX});
+      way["office"] ({MY_BBOX});
+      node["company"] ({MY_BBOX});
+      way["company"] ({MY_BBOX});
       node["industrial"] ({MY_BBOX});
       way["industrial"] ({MY_BBOX});
     );
