@@ -1,7 +1,7 @@
 {
-  "run_time": "2027-01-01T12:20:58",
+  "run_time": "2027-01-01T12:42:44",
   "leads_discovered_today": 3,
-  "total_leads_logged": 3,
-  "video": "Failed (The service closed the connection before sending any audio (close code 1007, received: turn.start). This is usually a temporary problem with the voice on the service side, or rate limiting or blocking of your IP address; try again later, or use a different voice or network. See https://github.com/rany2/edge-tts/blob/master/TROUBLESHOOTING.md)",
+  "total_leads_logged": 6,
+  "video": "Skipped (script ready in email; record on phone)",
   "email": "Sent"
 }
