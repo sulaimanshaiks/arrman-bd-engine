@@ -627,7 +627,7 @@ def main():
     leads = discover_malaysian_leads(logged)
     print(f"[main] discovered={len(leads)}")
 
-        if leads:
+    if leads:
         append_leads_to_csv(leads)
         time.sleep(SLEEP_BETWEEN_CALLS)
         briefing = generate_briefing_and_post(leads)
@@ -638,10 +638,6 @@ def main():
             briefing += f"\n\n### SECTION D: EMAIL DRAFTS READY FOR YOUR REVIEW\n{draft_list}\n"
     else:
         briefing = build_empty_briefing()
-
-    tiktok_script = extract_between(
-        briefing, "### SECTION C: 30-SECOND TIKTOK / REEL SCRIPT", "### END"
-    ) or briefing
 
     video_status = "Skipped (script ready in email; record on phone)"
 
