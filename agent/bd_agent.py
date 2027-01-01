@@ -175,141 +175,196 @@ def generate_with_fallback(prompt, temperature=0.3):
 # ===========================================================================
 # REAL LEAD DISCOVERY: OpenStreetMap Overpass + Website Contact Crawler
 # ===========================================================================
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+# ===========================================================================
+# SMART LEAD DISCOVERY: Live .com.my SME Search + Contact Crawler
+# ===========================================================================
+DDG_URL = "https://html.duckduckgo.com/html/"
+BING_URL = "https://www.bing.com/search"
 
-# Covers Johor Bahru -> Klang Valley/Putrajaya/Shah Alam -> Penang
-MY_BBOX = "1.35,100.10,5.70,104.00"
+# Queries targeting private Malaysian SMEs (Sdn Bhd) in your 3 core verticals
+SEARCH_QUERIES = [
+    'site:.com.my "Sdn Bhd" "logistics" OR "freight" "Klang" OR "Shah Alam" "contact"',
+    'site:.com.my "Sdn Bhd" "engineering" OR "industrial" "Penang" OR "Selangor" "email"',
+    'site:.com.my "Sdn Bhd" "accounting" OR "consulting" OR "ERP" "Kuala Lumpur" "contact us"',
+    'site:.com.my "Sdn Bhd" "manufacturing" OR "distribution" "Johor" OR "Malaysia" "email"',
+]
 
+BLOCKED_DOMAINS = [
+    "gov.my", "edu.my", "org.my", "linkedin.com", "facebook.com", "instagram.com",
+    "jobstreet.com", "mudah.my", "yellowpages", "wikipedia.org", "blogspot.",
+    "wordpress.com", "thestar.com", "malaymail.com", "theedgemalaysia.com",
+    "nst.com.my", "freemalaysiatoday.com", "bernama.com", "tripadvisor.",
+    "shopee.", "lazada.", "grab.com", "myeg.com.my", "petronas.com", "tnb.com.my",
+    "telekom.com.my", "maybank", "cimb", "axiata", "umobile", "digi.com", "maxis.com",
+    "prasarana", "kwsp.gov", "perodua", "proton", "simedarby", "ioigroup"
+]
 
-# Replace fetch_osm_companies and discover_malaysian_leads with:
-
-def fetch_github_my_companies():
-    """Fetch open-source Malaysian company contacts (AeroerMak/Extract.Data)."""
-    url = "https://raw.githubusercontent.com/AeroerMak/Extract.Data/main/companies.csv"
-    req = urllib.request.Request(url, headers={"User-Agent": "ArrmanBD/1.0"})
-    try:
-        with urllib.request.urlopen(req, timeout=20) as resp:
-            lines = resp.read().decode("utf-8", errors="ignore").splitlines()
-        rows = list(csv.DictReader(lines))
-        return rows
-    except Exception as e:
-        print("[source] GitHub dataset failed:", e)
-        return []
-
-
-TARGET_INDUSTRIES = [
-    "logistics", "freight", "manufacturing", "engineering",
-    "construction", "accounting", "legal", "consulting",
-    "it", "software", "trading", "distribution", "cold chain"
+CITY_HINTS = [
+    "Kuala Lumpur", "Shah Alam", "Petaling Jaya", "Subang", "Klang", "Penang",
+    "Georgetown", "Johor Bahru", "Putrajaya", "Cyberjaya", "Selangor", "Puchong",
+    "Cheras", "Seremban", "Melaka"
 ]
 
 
-def discover_malaysian_leads(logged_companies):
-    """High-intent lead discovery using GitHub dataset + keyword filtering."""
-    raw = fetch_github_my_companies()
-    candidates = []
-
-    for row in raw:
-        name = (row.get("company_name") or row.get("Company Name") or "").strip()
-        if not name or name.lower() in logged_companies:
-            continue
-
-        # Filter by target SME verticals
-        industry_text = (row.get("industry") or row.get("vertical") or "").lower()
-        if not any(k in industry_text for k in TARGET_INDUSTRIES):
-            continue
-
-        email = (row.get("email") or row.get("Email") or "").strip()
-        phone = (row.get("phone") or row.get("Phone Number") or "").strip()
-        website = (row.get("website") or "").strip()
-
-        if not email and not phone:
-            continue  # Skip no-contact rows
-
-        candidates.append({
-            "company_name": name,
-            "vertical": industry_text.title() or "SME",
-            "city": (row.get("city") or "Malaysia").strip(),
-            "website": website,
-            "phone": phone,
-            "email": email,
-            "trigger_reason": "SME in target vertical; LHDN e-Invoicing / ERP readiness window.",
-        })
-        if len(candidates) >= LEADS_PER_RUN:
-            break
-
-    print(f"[discover] found {len(candidates)} qualified SME leads")
-    return candidates[:LEADS_PER_RUN]
+def decode_ddg_link(href):
+    """Extract real target URL from DuckDuckGo redirect link."""
+    if not href:
+        return ""
+    if href.startswith("//"):
+        href = "https:" + href
+    if "uddg=" in href:
+        qs = urllib.parse.parse_qs(urllib.parse.urlparse(href).query)
+        return urllib.parse.unquote(qs.get("uddg", [""])[0])
+    return href
 
 
-def extract_email_and_phone_from_site(website):
-    found_emails, found_phones = [], []
-    if not website.startswith("http"):
-        website = "https://" + website
-    parsed = urllib.parse.urlparse(website)
-    base = f"{parsed.scheme}://{parsed.netloc}"
-    urls_to_try = [website, f"{base}/contact", f"{base}/contact-us"]
+def search_web_sme_urls(query):
+    """Run DuckDuckGo HTML search (with Bing fallback) and return candidate URLs."""
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                      "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"
+    }
+    # 1) DuckDuckGo HTML
+    try:
+        data = urllib.parse.urlencode({"q": query}).encode("utf-8")
+        req = urllib.request.Request(DDG_URL, data=data, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+        links = re.findall(r'class="result__a"[^>]*href="([^"]+)"', body)
+        urls = [decode_ddg_link(html.unescape(l)) for l in links]
+        urls = [u for u in urls if u.startswith("http")]
+        if urls:
+            return urls
+    except Exception as e:
+        print("[search] DDG failed:", e)
+
+    # 2) Bing fallback
+    try:
+        url = f"{BING_URL}?{urllib.parse.urlencode({'q': query})}"
+        req = urllib.request.Request(url, headers=headers)
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8", errors="ignore")
+        links = re.findall(r'<h2><a href="(https?://[^"]+)"', body)
+        return links
+    except Exception as e:
+        print("[search] Bing failed:", e)
+        return []
+
+
+def is_blocked_url(url, title=""):
+    low = url.lower()
+    if any(b in low for b in BLOCKED_DOMAINS):
+        return True
+    # Exclude public-listed Berhad giants; keep Sdn Bhd SMEs
+    if re.search(r"\bBerhad\b", title, re.I) or re.search(r"\bBhd\b", title, re.I) and not re.search(r"Sdn\.?\s*Bhd", title, re.I):
+        return True
+    return False
+
+
+def crawl_sme_site(base_url, fallback_title=""):
+    """Visit homepage + /contact + /about to extract real email, +60 phone, company name, city."""
+    parsed = urllib.parse.urlparse(base_url)
+    root = f"{parsed.scheme}://{parsed.netloc}"
+    pages = [root, f"{root}/contact", f"{root}/contact-us", f"{root}/about"]
     headers = {"User-Agent": "Mozilla/5.0 (compatible; ArrmanBD/1.0)"}
 
-    for u in urls_to_try[:3]:
+    title = fallback_title
+    all_text = ""
+    emails, phones = [], []
+
+    for idx, u in enumerate(pages):
         try:
             req = urllib.request.Request(u, headers=headers)
-            with urllib.request.urlopen(req, timeout=6) as resp:
-                body = html.unescape(resp.read(120000).decode("utf-8", errors="ignore"))
-                emails = re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", body)
-                for e in emails:
-                    if not re.search(r"\.(png|jpg|jpeg|gif|webp|svg)$", e, re.I):
-                        found_emails.append(e.lower())
-                phones = re.findall(r"(\+?60[\s\-]?\d[\d\s\-]{7,12})", body)
-                found_phones += [p.strip() for p in phones]
+            with urllib.request.urlopen(req, timeout=7) as resp:
+                raw = resp.read(150000).decode("utf-8", errors="ignore")
+                text = html.unescape(re.sub(r"<[^>]+>", " ", raw))
+                all_text += " " + text
+                if idx == 0:
+                    t_match = re.search(r"<title[^>]*>(.*?)</title>", raw, re.I | re.S)
+                    if t_match:
+                        title = re.sub(r"\s+", " ", t_match.group(1)).strip()
+                for e in re.findall(r"[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}", text):
+                    if not re.search(r"\.(png|jpg|jpeg|gif|webp|svg)$", e, re.I) and not e.startswith("noreply"):
+                        emails.append(e.lower())
+                for p in re.findall(r"(?:\+?60[\s\-]?\d[\d\s\-]{7,12}|\b0[3-9][\s\-]?\d{3,4}[\s\-]?\d{4}\b)", text):
+                    if len(re.sub(r"\D", "", p)) >= 9:
+                        phones.append(re.sub(r"\s+", " ", p).strip())
         except Exception:
             continue
 
-    email = next((e for e in found_emails if not e.startswith("noreply")), "")
-    phone = next((p for p in found_phones if len(re.sub(r"\D", "", p)) >= 9), "")
-    return email, phone
+    # Clean company name from page title
+    company_name = re.split(r"[|\-–—:]", title)[0].strip() if title else ""
+    if len(company_name) < 3:
+        company_name = parsed.netloc.replace("www.", "").split(".")[0].title()
+
+    # Detect city
+    city = "Malaysia"
+    for c in CITY_HINTS:
+        if c.lower() in all_text.lower():
+            city = c
+            break
+
+    # Classify vertical
+    txt = (all_text + " " + company_name).lower()
+    if any(k in txt for k in ["logistic", "freight", "fleet", "transport", "warehouse", "cold chain"]):
+        vertical = "Logistics / Fleet"
+    elif any(k in txt for k in ["engineering", "industrial", "manufacturing", "fabrication", "contractor"]):
+        vertical = "Engineering / Industrial"
+    elif any(k in txt for k in ["account", "audit", "consult", "legal", "erp", "software", "it solution"]):
+        vertical = "Professional Services / IT"
+    else:
+        vertical = "Commercial SME"
+
+    email = next((e for e in emails if not e.endswith(".png")), "")
+    phone = phones[0] if phones else ""
+
+    return {
+        "company_name": company_name,
+        "vertical": vertical,
+        "city": city,
+        "website": root,
+        "phone": phone,
+        "email": email,
+        "title": title,
+    }
 
 
 def discover_malaysian_leads(logged_companies):
-    raw_elements = fetch_osm_companies(80)
-    candidates = []
+    """Find real Malaysian Sdn Bhd SMEs with live websites and contact info."""
+    leads = []
+    seen_domains = set()
 
-    for el in raw_elements:
-        tags = el.get("tags", {})
-        name = (tags.get("name") or "").strip()
-        if not name or name.lower() in logged_companies:
-            continue
-        website = (tags.get("website") or tags.get("contact:website") or "").strip()
-        phone = (tags.get("phone") or tags.get("contact:phone") or "").strip()
-        city = (tags.get("addr:city") or tags.get("addr:state") or "Malaysia").strip()
-        vertical = (tags.get("office") or tags.get("industrial") or "Corporate").strip().title()
-        candidates.append({
-            "company_name": name,
-            "vertical": vertical,
-            "city": city,
-            "website": website,
-            "phone": phone,
-            "email": "",
-            "trigger_reason": "Malaysian SME evaluating ERP, LHDN e-Invoicing, and operational efficiency.",
-        })
-        if len(candidates) >= 12:
-            break
+    for query in SEARCH_QUERIES:
+        urls = search_web_sme_urls(query)
+        for raw_url in urls:
+            parsed = urllib.parse.urlparse(raw_url)
+            domain = parsed.netloc.lower().replace("www.", "")
+            if not domain or domain in seen_domains:
+                continue
+            if is_blocked_url(raw_url):
+                continue
+            seen_domains.add(domain)
 
-    enriched = []
-    for c in candidates:
-        if c["website"] and (not c["email"] or not c["phone"]):
-            em, ph = extract_email_and_phone_from_site(c["website"])
-            if em and not c["email"]:
-                c["email"] = em
-            if ph and not c["phone"]:
-                c["phone"] = ph
-        enriched.append(c)
-        if len(enriched) >= LEADS_PER_RUN:
-            break
+            info = crawl_sme_site(raw_url)
+            if is_blocked_url(info["website"], info.get("title", "")):
+                continue
+            name_low = info["company_name"].strip().lower()
+            if not name_low or name_low in logged_companies:
+                continue
+            # Require at least phone or email to be useful
+            if not info["email"] and not info["phone"]:
+                continue
 
-    return enriched[:LEADS_PER_RUN]
+            info["trigger_reason"] = (
+                f"Malaysian SME in {info['vertical']} ({info['city']}); "
+                "likely evaluating LHDN e-Invoicing readiness and operational efficiency."
+            )
+            leads.append(info)
+            print(f"[discover] qualified: {info['company_name']} | {info['phone']} | {info['email']}")
+            if len(leads) >= LEADS_PER_RUN:
+                return leads
 
-
+    return leads[:LEADS_PER_RUN]
 # ===========================================================================
 # CSV LOG
 # ===========================================================================
