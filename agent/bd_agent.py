@@ -531,7 +531,7 @@ def main():
         briefing, "### SECTION C: 30-SECOND TIKTOK / REEL SCRIPT", "### END"
     ) or briefing
 
-    video_status = "Skipped (edge-tts blocked on GitHub Actions IP; use CapCut/Canva with script)"
+    video_status = "Skipped (script ready in email; record on phone)"
 
     os.makedirs("leads", exist_ok=True)
     with open(BRIEFING_MD, "w", encoding="utf-8") as f:
