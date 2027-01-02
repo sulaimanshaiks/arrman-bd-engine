@@ -1,6 +1,6 @@
 """
 Arrman Digital Services - Fractional CDO & AI ERP BD Agent
-100% Free Tier | Zhipu GLM + Groq Qwen | Real OSM Leads | Max 5 Emails/Day
+100% Free Tier | Zhipu GLM + Groq Qwen | Smart Sdn Bhd Discovery | Max 5 Emails/Day
 FILE: agent/bd_agent.py
 """
 
@@ -10,7 +10,6 @@ import json
 import os
 import re
 import smtplib
-import subprocess
 import time
 import urllib.error
 import urllib.parse
@@ -30,33 +29,32 @@ REPORT_JSON = "leads/daily_report.json"
 QUOTA_JSON  = "leads/.ai_quota.json"
 EMAIL_QUOTA = "leads/.email_quota.json"
 STATE_JSON  = "leads/.agent_state.json"
-REEL_MP4    = "leads/daily_reel.mp4"
 
 LEADS_PER_RUN       = 3
 DAILY_AI_LIMIT      = 150
-SLEEP_BETWEEN_CALLS = 10
-EXCLUDED_CAP        = 50
-
-# Hard cap for your own mailbox: max 5 emails per day
+SLEEP_BETWEEN_CALLS = 5
 MAX_EMAILS_PER_DAY  = 5
 
 # Zhipu / Z.ai (Primary Chinese AI)
 Z_AI_BASE_URL = (os.environ.get("Z_AI_BASE_URL") or "https://api.z.ai/api/paas/v4").strip()
 Z_AI_MODELS = [
-    m.strip() for m in (os.environ.get("Z_AI_MODELS") or "glm-4.7-flash,glm-4-flash").split(",")
+    m.strip() for m in (os.environ.get("Z_AI_MODELS") or "glm-4-flash").split(",")
     if m.strip()
 ]
 
 # Groq (Fallback Chinese Qwen / Llama)
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 GROQ_MODELS = [
-    m.strip() for m in (os.environ.get("GROQ_MODELS") or "qwen/qwen3-32b,llama-3.3-70b-versatile").split(",")
+    m.strip() for m in (os.environ.get("GROQ_MODELS") or "qwen/qwen3.8-27b,openai/gpt-oss-120b").split(",")
     if m.strip()
 ]
 
-# Own Email SMTP (defaults to standard cPanel webmail)
+# Own Email SMTP
 SMTP_HOST = (os.environ.get("SMTP_HOST") or "mail.armandigitalservices.com").strip()
 SMTP_PORT = int((os.environ.get("SMTP_PORT") or "465").strip() or "465")
+
+# LinkedIn schedule (optional token)
+LINKEDIN_POST_DAYS = {"Tuesday", "Thursday"}
 
 # ===========================================================================
 # HELPERS
@@ -124,10 +122,11 @@ def email_quota_consume():
 
 
 # ===========================================================================
-# CHINESE AI CALLER (Zhipu GLM + Groq Qwen)
+# CHINESE AI CALLER (Zhipu GLM + Groq Qwen fallback)
 # ===========================================================================
 def openai_chat(base_url, model, api_key, prompt, temperature=0.3):
     if not api_key:
+        print(f"[ai] missing API key for {base_url}")
         return None
     url = f"{base_url.rstrip('/')}/chat/completions"
     payload = {
@@ -157,6 +156,7 @@ def openai_chat(base_url, model, api_key, prompt, temperature=0.3):
         print(f"[ai] {model} failed: {e}")
         return None
 
+
 def generate_with_fallback(prompt, temperature=0.3):
     z_key = (os.environ.get("Z_AI_API_KEY") or "").strip()
     for model in Z_AI_MODELS:
@@ -177,17 +177,9 @@ def generate_with_fallback(prompt, temperature=0.3):
 
 
 # ===========================================================================
-# REAL LEAD DISCOVERY: OpenStreetMap Overpass + Website Contact Crawler
-# ===========================================================================
-# ===========================================================================
-# SMART LEAD DISCOVERY: Live .com.my SME Search + Contact Crawler
-# ===========================================================================
-# ===========================================================================
 # SMART LEAD DISCOVERY: OSM Sdn Bhd Filter + Website Contact Crawler
 # ===========================================================================
 OVERPASS_URL = "https://overpass-api.de/api/interpreter"
-
-# Covers Klang Valley, Putrajaya, Shah Alam, Penang, Johor Bahru
 MY_BBOX = "1.40,100.20,5.60,103.90"
 
 EXCLUDE_NAME_WORDS = [
@@ -249,7 +241,6 @@ def is_bad_company(name):
 
 
 def crawl_sme_site(base_url):
-    """Visit homepage + contact/about pages to extract email, phone, city, and vertical."""
     if not base_url:
         return "", "", "Malaysia", "Commercial SME"
     if not base_url.startswith("http"):
@@ -336,7 +327,6 @@ def discover_malaysian_leads(logged_companies):
         if len(candidates) >= 18:
             break
 
-    # Enrich with website crawl and rank by completeness
     enriched = []
     for c in candidates:
         if c["website"]:
@@ -350,7 +340,6 @@ def discover_malaysian_leads(logged_companies):
             if vert != "Commercial SME":
                 c["vertical"] = vert
 
-        # Skip if no useful way to contact (no email, no phone, and no website)
         if not c["email"] and not c["phone"] and not c["website"]:
             continue
 
@@ -369,6 +358,8 @@ def discover_malaysian_leads(logged_companies):
 
     print(f"[discover] qualified Sdn Bhd SMEs: {len(enriched)}")
     return enriched[:LEADS_PER_RUN]
+
+
 # ===========================================================================
 # CSV LOG
 # ===========================================================================
@@ -410,45 +401,11 @@ No script generated today.
 """
 
 
-def generate_briefing_and_post(leads):
-    if not ai_quota_ok():
-        return build_empty_briefing("Daily AI quota guard triggered.")
-
-    prompt = f"""
-You are the Executive Assistant to Sulaiman Shaik, Principal Consultant at
-Arrman Digital Services (armandigitalservices.com, Putrajaya, Malaysia).
-Sulaiman has 25+ years leading digital, IoT, AI, and SAP/Perfex ERP transformations
-at Axiata, Huawei, Nokia Siemens, U Mobile, DiGi, and Urban Miner.
-He offers Fractional CDO and AI-Powered ERP for Malaysian SMEs.
-
-STRICT TONE:
-- Calm, experienced Malaysian executive speaking peer-to-peer to a Managing Director.
-- No hype buzzwords ("game-changer", "unlock", "bulletproof", "delve", no exclamation marks).
-- Do not mention RM15,000 pricing in cold outreach.
-
-Today's Leads:
-{json.dumps(leads, indent=2)}
-
-Return clean Markdown with:
-
-### SECTION A: DAILY CALL SHEET & OUTREACH SCRIPTS
-1. Table: Company | Vertical & City | Phone | Email | Why Call Today
-2. Per company: Cold Email (Subject + 3 short paras, signed Sulaiman Shaik, Principal Consultant, Arrman Digital Services | +60 19-201 7019), 15-sec Phone Opener, WhatsApp/LinkedIn DM (<50 words).
-
-### SECTION B: LINKEDIN_POST_START
-One authoritative LinkedIn post (120-180 words, max 3 hashtags) on ERP, LHDN e-Invoicing, or SME operational bottlenecks.
-### LINKEDIN_POST_END
-
-### SECTION C: 30-SECOND TIKTOK / REEL SCRIPT
-30-second spoken script: Hook, 3 points, CTA.
-"""
-    out = generate_with_fallback(prompt, temperature=0.35)
-        if out:
-        return out
-
-    # Local fallback if all AI providers fail
+def build_local_fallback_briefing(leads):
     rows = "\n".join(
-        f"| {l.get('company_name')} | {l.get('vertical')} & {l.get('city')} | {l.get('phone') or 'Check website'} | {l.get('email') or 'Check website'} | [LinkedIn Search]({l.get('linkedin_search','')}) |"
+        f"| {l.get('company_name')} | {l.get('vertical')} & {l.get('city')} | "
+        f"{l.get('phone') or 'Check website'} | {l.get('email') or 'Check website'} | "
+        f"[LinkedIn Search]({l.get('linkedin_search','')}) |"
         for l in leads
     )
     first = leads[0] if leads else {}
@@ -476,8 +433,55 @@ Point 3: Start with one bottleneck—invoicing, fleet, or inventory—and fix it
 CTA: Follow for practical Malaysian SME operational breakdowns, or message me for a 15-minute peer chat.
 """
 
+
+def generate_briefing_and_post(leads):
+    if not ai_quota_ok():
+        return build_local_fallback_briefing(leads)
+
+    prompt = f"""
+You are the Executive Assistant to Sulaiman Shaik, Principal Consultant at
+Arrman Digital Services (armandigitalservices.com, Putrajaya, Malaysia).
+Sulaiman has 25+ years leading digital, IoT, AI, and SAP/Perfex ERP transformations
+at Axiata, Huawei, Nokia Siemens, U Mobile, DiGi, and Urban Miner.
+He offers Fractional CDO and AI-Powered ERP for Malaysian SMEs.
+
+STRICT TONE:
+- Calm, experienced Malaysian executive speaking peer-to-peer to a Managing Director.
+- No hype buzzwords ("game-changer", "unlock", "bulletproof", "delve", no exclamation marks).
+- No rule-of-three clichés. Sound human and specific.
+- Do not mention RM15,000 pricing in cold outreach.
+
+Today's Leads:
+{json.dumps(leads, indent=2)}
+
+Return clean Markdown with:
+
+### SECTION A: DAILY CALL SHEET & OUTREACH SCRIPTS
+1. Table: Company | Vertical & City | Phone | Email | LinkedIn Lookup | Why Call Today
+2. Per company: Cold Email (Subject + 3 short paras, signed Sulaiman Shaik, Principal Consultant, Arrman Digital Services | +60 19-201 7019), 15-sec Phone Opener, WhatsApp/LinkedIn DM (<50 words).
+
+### SECTION B: LINKEDIN_POST_START
+One authoritative, human LinkedIn post (120-180 words, max 2 hashtags) on ERP, LHDN e-Invoicing, or SME operational bottlenecks. No marketing fluff.
+### LINKEDIN_POST_END
+
+### SECTION C: 30-SECOND TIKTOK / REEL SCRIPT
+30-second spoken script: Hook, 3 points, CTA. Conversational Malaysian English.
+"""
+    out = generate_with_fallback(prompt, temperature=0.35)
+    if out:
+        return out
+    return build_local_fallback_briefing(leads)
+
+
+def extract_between(text, start_marker, end_marker):
+    m = re.search(re.escape(start_marker) + r"\s*(.*?)\s*" + re.escape(end_marker), text, re.DOTALL)
+    return m.group(1).strip() if m else ""
+
+
+# ===========================================================================
+# EMAIL DRAFTS FOR HUMAN REVIEW (.eml files)
+# ===========================================================================
 def generate_email_drafts(leads):
-    """Create .eml draft files for human review (not sent automatically)."""
     os.makedirs("leads/email_drafts", exist_ok=True)
     drafts = []
     for i, lead in enumerate(leads):
@@ -489,108 +493,89 @@ Write a concise, peer-to-peer cold email to the Managing Director of {lead['comp
 Context: Sulaiman Shaik, Fractional CDO & AI-Powered ERP consultant (25+ years at Axiata, Huawei, U Mobile).
 Trigger: LHDN e-Invoicing compliance & operational efficiency.
 Tone: Calm, experienced Malaysian executive. No buzzwords, no exclamation marks.
-Include: Subject line + 3 short paragraphs + signature.
+Include: Subject line + 3 short paragraphs + signature (+60 19-201 7019).
 """
-        body = generate_with_fallback(prompt, temperature=0.3) or ""
-        draft_path = f"leads/email_drafts/draft_{i+1}_{lead['company_name'].replace(' ', '_')}.eml"
+        body = generate_with_fallback(prompt, temperature=0.3) or (
+            f"Subject: Operational efficiency and LHDN e-Invoicing readiness for {lead['company_name']}\n\n"
+            f"Hi,\n\n"
+            f"I noticed {lead['company_name']} operates in {lead['vertical']} in {lead['city']}. "
+            f"With LHDN e-Invoicing and tightening margins, many Malaysian SMEs are reviewing ERP and back-office workflows.\n\n"
+            f"I have spent 25+ years leading digital and ERP transformations at Axiata, Huawei, and U Mobile. "
+            f"Would you be open to a brief 15-minute peer conversation on your current operational bottlenecks?\n\n"
+            f"Regards,\nSulaiman Shaik\nPrincipal Consultant, Arrman Digital Services\n+60 19-201 7019"
+        )
+        safe_name = re.sub(r"[^a-zA-Z0-9_-]", "_", lead.get("company_name", f"lead_{i+1}"))
+        draft_path = f"leads/email_drafts/draft_{i+1}_{safe_name}.eml"
         with open(draft_path, "w", encoding="utf-8") as f:
             f.write(f"To: {email}\nSubject: [DRAFT - REVIEW] {lead['company_name']}\n\n{body}")
         drafts.append(draft_path)
     return drafts
-def extract_between(text, start_marker, end_marker):
-    m = re.search(re.escape(start_marker) + r"\s*(.*?)\s*" + re.escape(end_marker), text, re.DOTALL)
-    return m.group(1).strip() if m else ""
 
 
 # ===========================================================================
-# AUTO 30-SECOND MP4 REEL GENERATOR (Free, No GPU)
+# LINKEDIN POSTING (optional, Tue/Thu)
 # ===========================================================================
-def generate_reel_video(script_text):
-    if not script_text or script_text.lower().startswith("no script"):
-        return "Skipped (no script)"
+def post_to_linkedin(post_text):
+    token = (os.environ.get("LINKEDIN_ACCESS_TOKEN") or "").strip()
+    if not token:
+        return "Skipped (no LinkedIn token)"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "X-Restli-Protocol-Version": "2.0.0",
+    }
     try:
-        import asyncio
-        import edge_tts
-        from PIL import Image, ImageDraw, ImageFont
+        req_me = urllib.request.Request("https://api.linkedin.com/v2/userinfo", headers=headers)
+        with urllib.request.urlopen(req_me, timeout=20) as resp:
+            sub = json.loads(resp.read().decode()).get("sub")
+        if not sub:
+            return "Failed (no user sub)"
+
+        payload = {
+            "author": f"urn:li:person:{sub}",
+            "lifecycleState": "PUBLISHED",
+            "specificContent": {
+                "com.linkedin.ugc.ShareContent": {
+                    "shareCommentary": {"text": post_text},
+                    "shareMediaCategory": "NONE",
+                }
+            },
+            "visibility": {"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"},
+        }
+        req = urllib.request.Request(
+            "https://api.linkedin.com/v2/ugcPosts",
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return "Published Successfully" if resp.status in (200, 201) else f"Failed ({resp.status})"
     except Exception as e:
-        print("[video] libs missing:", e)
-        return f"Skipped (missing libs: {e})"
-
-    try:
-        os.makedirs("leads", exist_ok=True)
-        mp3_path = "leads/reel_audio.mp3"
-
-        async def synth():
-            voice = "en-MY-OsmanNeural"
-            comm = edge_tts.Communicate(script_text[:900], voice)
-            await comm.save(mp3_path)
-
-        asyncio.run(synth())
-
-        probe = subprocess.check_output([
-            "ffprobe", "-v", "error", "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1", mp3_path
-        ]).decode().strip()
-        duration = max(5.0, float(probe or "25"))
-
-        sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", script_text) if s.strip()]
-        chunks = sentences[:6] or ["Arrman Digital Services"]
-        per = duration / max(1, len(chunks))
-
-        frames = []
-        for i, chunk in enumerate(chunks):
-            img = Image.new("RGB", (1080, 1920), (17, 24, 39))
-            draw = ImageDraw.Draw(img)
-            try:
-                font = ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 64)
-            except Exception:
-                font = ImageFont.load_default()
-            draw.text((80, 200), "ARRMAN DIGITAL SERVICES", fill=(156, 163, 175), font=font)
-            words = chunk.split()
-            lines, line = [], ""
-            for w in words:
-                if len((line + " " + w).strip()) > 26:
-                    lines.append(line.strip())
-                    line = w
-                else:
-                    line = (line + " " + w).strip()
-            if line:
-                lines.append(line)
-            y = 700
-            for ln in lines[:10]:
-                draw.text((80, y), ln, fill=(255, 255, 255), font=font)
-                y += 90
-            fp = f"leads/frame_{i}.png"
-            img.save(fp)
-            frames.append((fp, per))
-
-        concat_txt = "leads/concat.txt"
-        with open(concat_txt, "w") as f:
-            for fp, sec in frames:
-                f.write(f"file '{os.path.basename(fp)}'\n")
-                f.write(f"duration {sec:.2f}\n")
-            f.write(f"file '{os.path.basename(frames[-1][0])}'\n")
-
-        cmd = [
-            "ffmpeg", "-y",
-            "-f", "concat", "-safe", "0", "-i", concat_txt,
-            "-i", mp3_path,
-            "-vf", "scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2",
-            "-c:v", "libx264", "-pix_fmt", "yuv420p",
-            "-c:a", "aac", "-shortest", REEL_MP4
-        ]
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        print("[video] created", REEL_MP4)
-        return "Generated leads/daily_reel.mp4"
-    except Exception as e:
-        print("[video] error:", e)
+        print("[linkedin] error:", e)
         return f"Failed ({e})"
+
+
+def maybe_post_linkedin(post_text):
+    if not post_text:
+        return "Skipped (no post)"
+    today = datetime.now().strftime("%Y-%m-%d")
+    day = datetime.now().strftime("%A")
+    state = load_json(STATE_JSON, {})
+    if state.get("last_linkedin_date") == today:
+        return "Skipped (already posted today)"
+    if day not in LINKEDIN_POST_DAYS:
+        return f"Scheduled Tue/Thu (today is {day})"
+    res = post_to_linkedin(post_text)
+    if res.startswith("Published"):
+        state["last_linkedin_date"] = today
+        save_json(STATE_JSON, state)
+    return res
 
 
 # ===========================================================================
 # EMAIL BRIEFING TO YOURSELF (Own SMTP, Max 5/day)
 # ===========================================================================
-def send_briefing_email(md_content, video_status):
+def send_briefing_email(md_content, li_status, video_status):
     sender   = (os.environ.get("SMTP_EMAIL") or "").strip()
     password = (os.environ.get("SMTP_PASSWORD") or "").strip()
     if not sender or not password:
@@ -601,7 +586,7 @@ def send_briefing_email(md_content, video_status):
         return "Skipped (daily 5-email cap reached)"
 
     today = datetime.now().strftime("%d %b %Y")
-    header = f"**Video Reel:** {video_status}\n\n"
+    header = f"**LinkedIn:** {li_status}  \n**Video Reel:** {video_status}\n\n"
     full_md = header + md_content
     html_body = markdown.markdown(full_md, extensions=["tables", "fenced_code"])
 
@@ -640,11 +625,12 @@ def send_briefing_email(md_content, video_status):
 # ===========================================================================
 # DAILY REPORT
 # ===========================================================================
-def write_report(leads, video_status, email_status):
+def write_report(leads, li_status, video_status, email_status):
     report = {
         "run_time": datetime.now().isoformat(timespec="seconds"),
         "leads_discovered_today": len(leads),
         "total_leads_logged": count_total_leads(),
+        "linkedin": li_status,
         "video": video_status,
         "email": email_status,
     }
@@ -666,7 +652,6 @@ def main():
         append_leads_to_csv(leads)
         time.sleep(SLEEP_BETWEEN_CALLS)
         briefing = generate_briefing_and_post(leads)
-        time.sleep(SLEEP_BETWEEN_CALLS)
         draft_paths = generate_email_drafts(leads)
         if draft_paths:
             draft_list = "\n".join(f"- `{p}`" for p in draft_paths)
@@ -674,14 +659,16 @@ def main():
     else:
         briefing = build_empty_briefing()
 
+    li_text = extract_between(briefing, "### SECTION B: LINKEDIN_POST_START", "### LINKEDIN_POST_END")
+    li_status = maybe_post_linkedin(li_text)
     video_status = "Skipped (script ready in email; record on phone)"
 
     os.makedirs("leads", exist_ok=True)
     with open(BRIEFING_MD, "w", encoding="utf-8") as f:
         f.write(briefing)
 
-    email_status = send_briefing_email(briefing, video_status)
-    write_report(leads, video_status, email_status)
+    email_status = send_briefing_email(briefing, li_status, video_status)
+    write_report(leads, li_status, video_status, email_status)
     print("BD Agent completed successfully.")
 
 
