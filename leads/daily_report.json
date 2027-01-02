@@ -1,7 +1,8 @@
 {
-  "run_time": "2027-01-01T13:13:14",
-  "leads_discovered_today": 0,
-  "total_leads_logged": 6,
+  "run_time": "2027-01-02T00:40:34",
+  "leads_discovered_today": 3,
+  "total_leads_logged": 9,
+  "linkedin": "Scheduled Tue/Thu (today is Saturday)",
   "video": "Skipped (script ready in email; record on phone)",
   "email": "Sent"
 }
