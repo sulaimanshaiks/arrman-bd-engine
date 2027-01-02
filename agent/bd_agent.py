@@ -12,8 +12,8 @@ import re
 import smtplib
 import subprocess
 import time
-import urllib.parse
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime
 from email.mime.multipart import MIMEMultipart
@@ -149,14 +149,13 @@ def openai_chat(base_url, model, api_key, prompt, temperature=0.3):
         with urllib.request.urlopen(req, timeout=60) as resp:
             data = json.loads(resp.read().decode("utf-8"))
             return data["choices"][0]["message"]["content"]
-        except urllib.error.HTTPError as e:
+    except urllib.error.HTTPError as e:
         body = e.read().decode("utf-8", errors="ignore")[:300]
         print(f"[ai] {model} HTTP {e.code}: {body}")
         return None
     except Exception as e:
         print(f"[ai] {model} failed: {e}")
         return None
-
 
 def generate_with_fallback(prompt, temperature=0.3):
     z_key = (os.environ.get("Z_AI_API_KEY") or "").strip()
